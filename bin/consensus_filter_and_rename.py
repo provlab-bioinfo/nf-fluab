@@ -1,8 +1,12 @@
 #!/usr/bin/env python
 import argparse
 from collections import defaultdict
+import os
 import re
 import sys
+
+
+TYPING_TYPE_SEGMENTS = {"4", "6", "7"}
 
 
 def readFasta(fasta):
@@ -59,11 +63,106 @@ def filterSeq(id2seq, maxambigs):
     return id2seq, excluded_reasons
 
 
-def reheader(id2desc, seqPrefix, platform):
+def parse_fasta_subtypes(fasta_path):
+    """Parse '>ACC Host|seg|seg_name|subtype|...' headers into {acc: subtype}."""
+    acc_to_subtype = {}
+    with open(fasta_path, "r", encoding="utf-8") as fh:
+        for line in fh:
+            if not line.startswith(">"):
+                continue
+            header = line[1:].strip()
+            parts = header.split("|")
+            acc = parts[0].split()[0] if parts and parts[0].strip() else ""
+            subtype = parts[3].strip() if len(parts) > 3 else ""
+            if acc:
+                acc_to_subtype[acc] = subtype or "None"
+    return acc_to_subtype
+
+
+def parse_typing_subtype(sseqid):
+    """Extract subtype/type from typing sseqid like 'KC853765~~6~~N9'."""
+    parts = sseqid.split("~~")
+    return parts[2].strip() if len(parts) > 2 and parts[2].strip() else "None"
+
+
+def _to_float(value, default):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def read_blast_tsv(path):
+    """Return list of dict rows from a BLAST TSV; empty if missing/empty."""
+    if not path or not os.path.exists(path) or os.path.getsize(path) == 0:
+        return []
+    rows = []
+    with open(path, "r", encoding="utf-8") as fh:
+        header = fh.readline().rstrip("\n").split("\t")
+        if not header:
+            return []
+        for line in fh:
+            line = line.rstrip("\n")
+            if not line:
+                continue
+            parts = line.split("\t")
+            row = dict(zip(header, parts))
+            rows.append(row)
+    return rows
+
+
+def best_hit_subtype_by_qseqid(blast_rows, subtype_lookup=None):
+    """
+    Return {qseqid: subtype} using the best hit per qseqid
+    (highest pident, then qcovs, then lowest evalue).
+
+    subtype_lookup is None    -> subtype comes from typing sseqid ('acc~~seg~~subtype')
+    subtype_lookup is a dict  -> subtype is looked up by sseqid accession
+                                 (all-DB reference FASTA)
+    """
+    best = {}
+    for row in blast_rows:
+        qseqid = (row.get("qseqid") or "").strip()
+        if not qseqid:
+            continue
+
+        sseqid = (row.get("sseqid") or "").strip()
+
+        if subtype_lookup is None:
+            subtype = parse_typing_subtype(sseqid)
+        else:
+            acc = sseqid.split()[0] if sseqid else ""
+            subtype = subtype_lookup.get(acc, "None")
+
+        key = (
+            _to_float(row.get("pident"), -1.0),
+            _to_float(row.get("qcovs"), -1.0),
+            -_to_float(row.get("evalue"), float("inf")),
+        )
+
+        cur = best.get(qseqid)
+        if cur is None or key > cur[0]:
+            best[qseqid] = (key, subtype)
+
+    return {q: v[1] for q, v in best.items()}
+
+
+def reheader(id2desc, seqPrefix, platform, subtype_by_seqid, typing_type_by_seqid):
     """
     Build new consensus IDs of the form:
 
         {sample}-seg{N}|{platform}|{SUBTYPE}
+
+    SUBTYPE comes from the all-DB BLAST best hit (subtype_by_seqid).
+
+    For segments 4, 6, 7, the header also gets:
+
+        type=<typing-DB best-hit subtype>
+
+    appended after the ref= field, when a typing hit is available.
+
+    ref= always carries the ORIGINAL reference accession and subtype
+    (from the input header), not the BLAST-derived subtype.
 
     Unmapped sequences are named:
 
@@ -72,7 +171,7 @@ def reheader(id2desc, seqPrefix, platform):
 
     id2newid = {}
     id2ref = {}
-    id2subtype = {}
+    id2type = {}
 
     clean_prefix = seqPrefix.replace(".", "_")
 
@@ -89,19 +188,17 @@ def reheader(id2desc, seqPrefix, platform):
 
         if len(parts) > 3:
             segid = parts[1].strip()
-            subtype = parts[3].strip()
-            parsed[seqid] = (segid, subtype, seqid)
+            ref_subtype = parts[3].strip()
+            parsed[seqid] = (segid, ref_subtype, seqid)
         else:
             parsed[seqid] = (None, "", seqid)
 
     seen = {}
 
-    for seqid, (segid, subtype, ref) in parsed.items():
+    for seqid, (segid, ref_subtype, ref) in parsed.items():
 
         if segid is None:
-            newid = (
-                f"{clean_prefix}-unmapped_{seqid}|{platform}"
-            )
+            newid = f"{clean_prefix}-unmapped_{seqid}|{platform}"
 
             if newid in seen:
                 raise ValueError(
@@ -111,17 +208,15 @@ def reheader(id2desc, seqPrefix, platform):
                 )
 
             seen[newid] = seqid
-
             id2newid[seqid] = newid
-            id2ref[seqid] = ref
-            id2subtype[seqid] = ""
+            id2ref[seqid] = (seqid, ref_subtype)
+            id2type[seqid] = None
             continue
 
-        tag = subtype if subtype else "unknown"
+        blast_subtype = subtype_by_seqid.get(seqid)
+        tag = blast_subtype if blast_subtype not in (None, "", "None") else "None"
 
-        newid = (
-            f"{clean_prefix}-seg{segid}|{platform}|{tag}"
-        )
+        newid = f"{clean_prefix}-seg{segid}|{platform}|{tag}"
 
         if newid in seen:
             raise ValueError(
@@ -131,12 +226,18 @@ def reheader(id2desc, seqPrefix, platform):
             )
 
         seen[newid] = seqid
-
         id2newid[seqid] = newid
-        id2ref[seqid] = ref
-        id2subtype[seqid] = subtype
+        # ref= keeps the ORIGINAL reference accession + subtype
+        id2ref[seqid] = (seqid, ref_subtype)
 
-    return id2newid, id2ref, id2subtype
+        # type= only for segments 4, 6, 7, from the typing DB best hit
+        if segid in TYPING_TYPE_SEGMENTS:
+            typing_type = typing_type_by_seqid.get(seqid)
+            id2type[seqid] = typing_type if typing_type not in (None, "", "None") else "None"
+        else:
+            id2type[seqid] = None
+
+    return id2newid, id2ref, id2type
 
 
 def write_mapping(mapping_out, id2newid):
@@ -146,31 +247,28 @@ def write_mapping(mapping_out, id2newid):
         out_f.write("new_id\toriginal_id\n")
 
         for original_id in sorted(id2newid, key=lambda s: id2newid[s]):
-            out_f.write(
-                f"{id2newid[original_id]}\t{original_id}\n"
-            )
+            out_f.write(f"{id2newid[original_id]}\t{original_id}\n")
 
 
-def write_fasta(output, sorted_by_new_id, id2ref, id2subtype, id2seq):
+def write_fasta(output, sorted_by_new_id, id2ref, id2type, id2seq):
     with open(output, "w") as out_f:
         for seqid, newid in sorted_by_new_id:
-            ref = id2ref[seqid]
-            subtype = id2subtype[seqid]
+            ref_acc, ref_subtype = id2ref[seqid]
+            typing_type = id2type[seqid]
 
-            if subtype:
-                out_f.write(f">{newid} ref={ref}|{subtype}\n")
+            if ref_subtype:
+                header = f">{newid} ref={ref_acc}|{ref_subtype}"
             else:
-                out_f.write(f">{newid} ref={ref}\n")
+                header = f">{newid} ref={ref_acc}"
 
+            if typing_type is not None:
+                header += f" type={typing_type}"
+
+            out_f.write(header + "\n")
             out_f.write(f"{id2seq[seqid]}\n")
 
 
-def write_excluded(
-    excluded_fasta,
-    id2desc,
-    original_id2seq,
-    excluded_reasons,
-):
+def write_excluded(excluded_fasta, id2desc, original_id2seq, excluded_reasons):
     with open(excluded_fasta, "w") as ex_f:
         for seqid in sorted(id2desc.keys()):
             if seqid in excluded_reasons:
@@ -182,159 +280,115 @@ def write_excluded(
 def main():
     parser = argparse.ArgumentParser(
         description=(
-            "Filter consensus sequences by ambiguity ratio, "
-            "rename surviving FASTA headers as "
-            "{sample}-seg{N}|{platform}|{SUBTYPE}, and write a "
-            "new_id -> original_id mapping TSV. Excluded "
-            "sequences are written with filter metrics."
+            "Filter consensus sequences by ambiguity ratio, rename surviving "
+            "FASTA headers as {sample}-seg{N}|{platform}|{SUBTYPE} using the "
+            "best hit of the all-DB BLAST. For segments 4, 6, 7, append "
+            "type=<typing-DB best-hit subtype> after ref=."
         )
     )
 
-    parser.add_argument(
-        "-f",
-        "--fasta",
-        required=True,
-        help="FASTA file input",
-    )
+    parser.add_argument("-f", "--fasta", required=True, help="FASTA file input")
+    parser.add_argument("-p", "--prefix", required=True,
+                        help="Sample ID used as prefix for renamed IDs")
+    parser.add_argument("--platform", required=True,
+                        choices=["illumina", "nanopore"],
+                        help="Sequencing platform")
+    parser.add_argument("-o", "--output", required=True,
+                        help="Output renamed FASTA file")
+    parser.add_argument("-m", "--mapping_out",
+                        help="Mapping TSV (new_id -> original_id). "
+                             "Defaults to {prefix}.id_mapping.tsv")
+    parser.add_argument("--maxambigs", type=float, default=0.25,
+                        help="Max ratio of ambiguity bases (default: 0.25)")
+    parser.add_argument("-e", "--excluded_out",
+                        help="Excluded sequences FASTA. "
+                             "Defaults to {prefix}.excluded.fasta")
 
-    parser.add_argument(
-        "-p",
-        "--prefix",
-        required=True,
-        help=(
-            "Sample ID used as the prefix for renamed consensus IDs "
-            "and for the default excluded output filename"
-        ),
-    )
-
-    parser.add_argument(
-        "--platform",
-        required=True,
-        choices=["illumina", "nanopore"],
-        help="Sequencing platform",
-    )
-
-    parser.add_argument(
-        "-o",
-        "--output",
-        required=True,
-        help="Output renamed FASTA file",
-    )
-
-    parser.add_argument(
-        "-m",
-        "--mapping_out",
-        help=(
-            "Output mapping TSV (new_id -> original_id). "
-            "Defaults to {prefix}.id_mapping.tsv"
-        ),
-    )
-
-    parser.add_argument(
-        "--maxambigs",
-        type=float,
-        default=0.25,
-        help="Max ratio of ambiguity bases (default: 0.25)",
-    )
-
-    parser.add_argument(
-        "-e",
-        "--excluded_out",
-        help=(
-            "Output file path for excluded sequences. "
-            "Defaults to {prefix}.excluded.fasta"
-        ),
-    )
+    parser.add_argument("--all-blast", required=True,
+                        help="BLASTN vs all DB TSV. Determines the ID subtype.")
+    parser.add_argument("--all-db-fasta", required=True,
+                        help="All-DB reference FASTA to map sseqid -> subtype.")
+    parser.add_argument("--typing-blast",
+                        help="BLASTN vs typing DB TSV. Required for type= on "
+                             "segments 4, 6, 7.")
 
     args = parser.parse_args()
 
     if not 0 <= args.maxambigs <= 1:
         parser.error("--maxambigs must be between 0 and 1")
 
-    mapping_out = (
-        args.mapping_out
-        if args.mapping_out
-        else f"{args.prefix}.id_mapping.tsv"
+    mapping_out = args.mapping_out or f"{args.prefix}.id_mapping.tsv"
+    excluded_fasta = args.excluded_out or f"{args.prefix}.excluded.fasta"
+
+    # 1. All-DB subtype map (used for the ID subtype in every segment).
+    all_db_lookup = parse_fasta_subtypes(args.all_db_fasta)
+    all_rows = read_blast_tsv(args.all_blast)
+    all_subtype_by_seqid = best_hit_subtype_by_qseqid(
+        all_rows, subtype_lookup=all_db_lookup
+    )
+    print(
+        f"INFO: {len(all_subtype_by_seqid)} all-DB subtype lookups from "
+        f"'{args.all_blast}'",
+        file=sys.stderr,
     )
 
-    excluded_fasta = (
-        args.excluded_out
-        if args.excluded_out
-        else f"{args.prefix}.excluded.fasta"
-    )
+    # 2. Typing-DB subtype map (used for type= on segments 4, 6, 7).
+    typing_type_by_seqid = {}
+    if args.typing_blast:
+        typing_rows = read_blast_tsv(args.typing_blast)
+        typing_type_by_seqid = best_hit_subtype_by_qseqid(
+            typing_rows, subtype_lookup=None
+        )
+        print(
+            f"INFO: {len(typing_type_by_seqid)} typing-DB lookups from "
+            f"'{args.typing_blast}'",
+            file=sys.stderr,
+        )
 
-    # 1. Read the original FASTA.
+    # 3. Read the original FASTA.
     id2seq, id2desc = readFasta(args.fasta)
     original_id2seq = id2seq.copy()
 
-    # 2. Drop sequences whose ambiguity ratio exceeds the threshold.
-    final_id2seq, excluded_reasons = filterSeq(
-        id2seq,
-        args.maxambigs,
-    )
+    # 4. Drop sequences whose ambiguity ratio exceeds the threshold.
+    final_id2seq, excluded_reasons = filterSeq(id2seq, args.maxambigs)
 
-    # 3. Write excluded sequences (original headers + filter metrics).
-    write_excluded(
-        excluded_fasta,
-        id2desc,
-        original_id2seq,
-        excluded_reasons,
-    )
-
+    # 5. Write excluded sequences.
+    write_excluded(excluded_fasta, id2desc, original_id2seq, excluded_reasons)
     if excluded_reasons:
         print(
-            f"INFO: Wrote {len(excluded_reasons)} excluded "
-            f"sequences to '{excluded_fasta}'",
+            f"INFO: Wrote {len(excluded_reasons)} excluded sequences to "
+            f"'{excluded_fasta}'",
             file=sys.stderr,
         )
     else:
         print(
-            f"INFO: No sequences excluded; wrote empty "
-            f"'{excluded_fasta}'",
+            f"INFO: No sequences excluded; wrote empty '{excluded_fasta}'",
             file=sys.stderr,
         )
 
-    # 4. Rename headers for the surviving sequences only.
-    surviving_desc = {
-        seqid: id2desc[seqid]
-        for seqid in final_id2seq
-    }
+    # 6. Rename headers for the surviving sequences.
+    surviving_desc = {seqid: id2desc[seqid] for seqid in final_id2seq}
 
-    id2newid, id2ref, id2subtype = reheader(
+    id2newid, id2ref, id2type = reheader(
         surviving_desc,
         args.prefix,
         args.platform,
+        all_subtype_by_seqid,
+        typing_type_by_seqid,
     )
 
-    # 5. Write the new_id -> original_id mapping TSV.
-    write_mapping(
-        mapping_out,
-        id2newid,
-    )
-
+    # 7. Write the mapping TSV.
+    write_mapping(mapping_out, id2newid)
     print(
-        f"INFO: Wrote {len(id2newid)} mapping rows "
-        f"to '{mapping_out}'",
+        f"INFO: Wrote {len(id2newid)} mapping rows to '{mapping_out}'",
         file=sys.stderr,
     )
 
-    # 6. Write the renamed FASTA.
-    sorted_by_new_id = sorted(
-        id2newid.items(),
-        key=lambda item: item[1],
-    )
-
-    write_fasta(
-        args.output,
-        sorted_by_new_id,
-        id2ref,
-        id2subtype,
-        final_id2seq,
-    )
-
+    # 8. Write the renamed FASTA.
+    sorted_by_new_id = sorted(id2newid.items(), key=lambda item: item[1])
+    write_fasta(args.output, sorted_by_new_id, id2ref, id2type, final_id2seq)
     print(
-        f"INFO: Wrote {len(id2newid)} renamed sequences "
-        f"to '{args.output}'",
+        f"INFO: Wrote {len(id2newid)} renamed sequences to '{args.output}'",
         file=sys.stderr,
     )
 

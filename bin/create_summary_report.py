@@ -6,20 +6,25 @@ create_summary_report.py
 Create an influenza analysis summary report for the nf-fluab pipeline.
 
 Inputs:
-    1. all_consensus.fasta
-    2. report/all_consensus_report.tsv
-    3. typing/all_consensus.subtype.tsv
-    4. nextclade/ha_na_nextclade_report.tsv
+1. all_consensus.fasta
+2. report/all_consensus_report.tsv
+3. (optional) typing/all_consensus.subtype.tsv
+4. nextclade/ha_na_nextclade_report.tsv
 
 Consensus FASTA headers use:
 
     >sample-segN|platform|SUBTYPE ref=ACCESSION|SUBTYPE
 
+and, for segments 4 (HA), 6 (NA), and 7 (M), an additional field:
+
+    >sample-segN|platform|SUBTYPE ref=ACCESSION|SUBTYPE type=TYPE
+
 Example:
 
-    >coinf2i-seg1|illumina|H3N2 ref=PP976202|H3N2
+    >260611_S_N_030-barcode20-seg4|nanopore|H3N2 ref=PZ477390|H3N2 type=H3
+    >260611_S_N_030-barcode20-seg7|nanopore|H3N2 ref=PV885526|H3N2 type=A
 
-One row represents one sample/platform/reference-subtype combination.
+One row represents one sample/platform/segment-subtype combination.
 
 The platform is included in the grouping key so that results from
 different sequencing platforms are not combined.
@@ -28,31 +33,66 @@ Legacy consensus IDs without a platform field are also supported:
 
     >sample-segN|SUBTYPE ref=ACCESSION|SUBTYPE
 
-For legacy IDs, platform is reported as "NA".
+For legacy IDs, platform is reported as "None".
 
-Reference subtype (ref_subtype)
---------------------------------
+Segment subtype (seg_subtype)
+------------------------------
 
-ref_subtype is extracted from the ref=ACCESSION|SUBTYPE FASTA header
-field. It identifies the reference subtype used for consensus
-generation and is used to group consensus segments.
+seg_subtype is extracted from the subtype field of the consensus ID:
 
-ref_subtype_index is the 1-based ordinal of ref_subtype within each
+    >sample-segN|platform|SUBTYPE
+
+In the current pipeline, that subtype is the all-DB BLAST best-hit
+subtype written into the consensus ID by consensus_filter_and_rename.py.
+
+When the consensus ID subtype is missing ("None"), grouping depends on
+whether the sample/platform is a coinfection (more than one non-None ID
+subtype across its segments):
+
+- Single infection (exactly one non-None ID subtype): the None segment
+  is grouped into that one subtype's row.
+- Coinfection (more than one non-None ID subtype): the None segment is
+  kept as its own group (seg_subtype = "None"), not merged into a
+  subtype row.
+
+The consensus ID itself is not modified: segN_id still carries the
+original ID (with "None" where applicable).
+
+seg_subtype is used to group consensus segments.
+
+seg_subtype_index is the 1-based ordinal of seg_subtype within each
 sample/platform combination, assigned in sorted order.
 
-The per-segment reference accession is not included in the report.
+Typing results (segN_typing, segN_typing_pident, segN_typing_qcov)
+-------------------------------------------------------------------
 
-Predicted type or lineage (predicted_type_or_lineage)
-------------------------------------------------------
+Typing results are included for seg4 (HA), seg6 (NA), and seg7 (M).
 
-Derived from the per-segment typing results:
+segN_typing is taken from the "type=" field in the consensus FASTA
+header when present:
 
-    - Influenza A: seg4_typing + seg6_typing
+    type=H3   (seg4)
+    type=N2   (seg6)
+    type=A    (seg7)
+
+If the header has no "type=" field, the value falls back to the typing
+report's subtype column when --typing-report is provided, and otherwise
+to "None".
+
+segN_typing_pident and segN_typing_qcov are taken from the typing report
+(--typing-report) when it is provided; otherwise they are "None".
+
+HA and NA type (HA_NA_type)
+---------------------------
+
+Derived from the HA (seg4) and NA (seg6) typing results:
+
+- Influenza A: seg4_typing + seg6_typing
       e.g. H3 + N2 -> H3N2
-    - Influenza B: seg4_typing is the lineage
+- Influenza B: seg4_typing is the lineage
       (Victoria or Yamagata); seg6_typing is ignored.
-    - If only one typing result is available, that result is used.
-    - If neither is available, the value is "NA".
+- If only one typing result is available, that result is used.
+- If neither is available, the value is "None".
 
 Per-row genome coverage summary
 --------------------------------
@@ -63,13 +103,25 @@ means across all eight influenza segments.
 Missing or non-numeric segment values count as zero. The denominator
 is always eight.
 
+Recovered and missing segments
+-------------------------------
+
+recovered_segments lists the segment numbers that have a non-missing
+consensus ID (segN_id) for this sample/platform/seg_subtype
+combination, semicolon-separated (e.g. "1;2;3;4;5;6;7;8").
+
+missing_segments lists the segment numbers without a consensus ID,
+semicolon-separated (e.g. "2;3;5").
+
+When all eight segments are recovered, missing_segments is "None".
+When no segments are recovered, both columns are "None".
+
 Run-level provenance
 --------------------
 
 flu_db_ver and nf_fluab_ver are supplied on the command line and
 written into every output row.
 
-Typing results are included for seg4 (HA), seg6 (NA), and seg7 (M).
 Nextclade results are included for seg4 (HA) and seg6 (NA).
 
 The Nextclade short report is indexed by seg4_id and seg6_id.
@@ -81,6 +133,9 @@ import csv
 import re
 from collections import defaultdict
 
+
+MISSING_VALUE = "None"
+MISSING_TOKENS = {"", "NA", "N/A", "NONE", "NULL", "NAN"}
 
 SEGMENTS = ("1", "2", "3", "4", "5", "6", "7", "8")
 
@@ -105,34 +160,68 @@ TYPING_COLUMNS = [
     "typing",
     "typing_pident",
     "typing_qcov",
-    "typing_evalue",
+    #"typing_evalue",
 ]
 
 NEXTCLADE_GENE_COLUMNS = {
     "HA": {
         "HA_clade": "clade",
-        "HA_proposedSubclade": "proposedSubclade",
         "HA_subclade": "subclade",
         "HA_nextclade_qc.overallStatus": "nextclade_qc.overallStatus",
     },
     "NA": {
         "NA_clade": "clade",
-        "NA_proposedSubclade": "proposedSubclade",
-        "NA_subclade": "subclade",
-        "NA_nextclade_qc.overallStatus": "nextclade_qc.overallStatus",
     },
 }
+
+
+def get_gene_for_segment(segment):
+    """Map segment number to gene name for Nextclade lookup."""
+
+    if segment == "4":
+        return "HA"
+    if segment == "6":
+        return "NA"
+    return None
+
+
+def get_nextclade_output_columns(segment):
+    """Return full output column names for Nextclade fields on a segment."""
+
+    gene = get_gene_for_segment(segment)
+    if not gene:
+        return []
+
+    prefix = f"seg{segment}"
+    mapping = NEXTCLADE_GENE_COLUMNS.get(gene, {})
+    return [f"{prefix}_{suffix}" for suffix in mapping.values()]
+
+
+def is_missing(value):
+    """Return True when a value is empty or represents a missing placeholder."""
+
+    if value is None:
+        return True
+
+    return str(value).strip().upper() in MISSING_TOKENS
+
+
+def normalize_missing(value, default=MISSING_VALUE):
+    """Normalize missing placeholders to MISSING_VALUE ('None')."""
+
+    if is_missing(value):
+        return default
+
+    return str(value).strip()
 
 
 def normalize_seq_id(value):
     """Return the bare sequence ID without the reference suffix."""
 
-    value = (value or "").strip()
-
-    if not value or value == "NA":
+    if is_missing(value):
         return ""
 
-    return value.split(None, 1)[0]
+    return str(value).strip().split(None, 1)[0]
 
 
 def parse_consensus_id(consensus_id):
@@ -170,7 +259,7 @@ def parse_consensus_id(consensus_id):
     fields = suffix[1:].split("|")
 
     if len(fields) == 1:
-        platform = "NA"
+        platform = MISSING_VALUE
         subtype = fields[0]
 
     elif len(fields) == 2:
@@ -228,6 +317,7 @@ def read_fasta_headers(fasta):
 
             ref = ""
             reference_subtype = ""
+            typing_type = ""
 
             for field in fields[1:]:
 
@@ -243,12 +333,15 @@ def read_fasta_headers(fasta):
                     else:
                         ref = ref_value
 
-                    break
+                elif field.startswith("type="):
+
+                    typing_type = field[5:]
 
             records[consensus_id] = {
                 **parsed,
                 "ref": ref,
                 "reference_subtype": reference_subtype,
+                "typing": typing_type,
             }
 
     return records
@@ -285,7 +378,7 @@ def read_consensus_report(path):
             )
 
         records[segment_id] = {
-            column: row.get(column, "NA")
+            column: normalize_missing(row.get(column))
             for column in CONSENSUS_COLUMNS
         }
 
@@ -293,13 +386,14 @@ def read_consensus_report(path):
 
 
 def read_typing_report(path):
-    """Index typing records by qseqid."""
+    """Index typing records by seqid (with fallback to qseqid)."""
 
     records = {}
 
     for row in read_tsv(path):
 
-        seq_id = normalize_seq_id(row.get("qseqid", ""))
+        raw_id = row.get("seqid") or row.get("qseqid") or ""
+        seq_id = normalize_seq_id(raw_id)
 
         if seq_id:
             records[seq_id] = row
@@ -374,8 +468,27 @@ def read_nextclade_report(path):
 
 def get_consensus_rows(fasta_records):
     """
-    Group consensus records by sample, platform, and reference subtype.
+    Group consensus records by sample, platform, and segment subtype.
+
+    The grouping subtype is the consensus ID subtype when present.
+
+    When the ID subtype is missing ("None"):
+      - single infection (exactly one non-None ID subtype for this
+        sample/platform): group into that one subtype's row.
+      - coinfection (more than one non-None ID subtype): keep the
+        None subtype as its own group (seg_subtype = "None").
+
+    The consensus ID subtype is preserved on the record (consensus_id)
+    so the output segN_id still carries the original ID.
     """
+
+    # Per sample/platform: the set of non-missing ID subtypes
+    non_none_subtypes = defaultdict(set)
+    for record in fasta_records.values():
+        sp = (record["sample"], record["platform"])
+        id_sub = record["subtype"]
+        if not is_missing(id_sub):
+            non_none_subtypes[sp].add(id_sub)
 
     combinations = defaultdict(
         lambda: defaultdict(
@@ -389,10 +502,23 @@ def get_consensus_rows(fasta_records):
 
         sample = record["sample"]
         platform = record["platform"]
-        ref_subtype = record["reference_subtype"]
         segment = record["segment"]
+        sp = (sample, platform)
 
-        combinations[sample][platform][ref_subtype][segment].append(
+        id_subtype = record["subtype"]
+
+        if is_missing(id_subtype):
+            sp_subtypes = non_none_subtypes.get(sp, set())
+            if len(sp_subtypes) == 1:
+                # single infection: group into the one ID subtype row
+                grouping_subtype = next(iter(sp_subtypes))
+            else:
+                # coinfection (or no ID subtypes): own None group
+                grouping_subtype = MISSING_VALUE
+        else:
+            grouping_subtype = id_subtype
+
+        combinations[sample][platform][grouping_subtype][segment].append(
             {
                 "consensus_id": consensus_id,
                 **record,
@@ -405,7 +531,7 @@ def get_consensus_rows(fasta_records):
 def get_single_segment_record(
     sample,
     platform,
-    ref_subtype,
+    seg_subtype,
     segment,
     records,
 ):
@@ -423,10 +549,10 @@ def get_single_segment_record(
 
     raise ValueError(
         "Multiple consensus sequences found for the same "
-        "sample/platform/reference-subtype/segment combination:\n"
+        "sample/platform/segment-subtype/segment combination:\n"
         f"  sample: {sample}\n"
         f"  platform: {platform}\n"
-        f"  reference subtype: {ref_subtype}\n"
+        f"  segment subtype: {seg_subtype}\n"
         f"  segment: {segment}\n"
         f"  consensus IDs: {', '.join(consensus_ids)}"
     )
@@ -436,56 +562,46 @@ def add_missing_segment(row, segment):
 
     prefix = f"seg{segment}"
 
-    row[f"{prefix}_id"] = "NA"
+    row[f"{prefix}_id"] = MISSING_VALUE
 
     for column in CONSENSUS_COLUMNS:
-        row[f"{prefix}_{column}"] = "NA"
+        row[f"{prefix}_{column}"] = MISSING_VALUE
 
     if segment in TYPING_SEGMENTS:
 
         for column in TYPING_COLUMNS:
-            row[f"{prefix}_{column}"] = "NA"
+            row[f"{prefix}_{column}"] = MISSING_VALUE
 
     if segment in NEXTCLADE_SEGMENTS:
 
-        row[f"{prefix}_clade"] = "NA"
-        row[f"{prefix}_proposedSubclade"] = "NA"
-        row[f"{prefix}_subclade"] = "NA"
-        row[f"{prefix}_nextclade_qc.overallStatus"] = "NA"
+        for col_name in get_nextclade_output_columns(segment):
+            row[col_name] = MISSING_VALUE
 
 
 def add_typing_record(
     row,
     segment,
-    consensus_id,
+    record,
     typing,
 ):
 
     prefix = f"seg{segment}"
+    consensus_id = record["consensus_id"]
 
-    typing_record = typing.get(
-        consensus_id,
-        {},
+    header_type = record.get("typing") or ""
+
+    typing_record = typing.get(consensus_id, {}) if typing else {}
+
+    subtype = header_type if header_type else typing_record.get("subtype")
+
+    row[f"{prefix}_typing"] = normalize_missing(subtype)
+
+    row[f"{prefix}_typing_pident"] = normalize_missing(
+        typing_record.get("pident")
     )
 
-    row[f"{prefix}_typing"] = typing_record.get(
-        "subtype",
-        "NA",
-    )
-
-    row[f"{prefix}_typing_pident"] = typing_record.get(
-        "pident",
-        "NA",
-    )
-
-    row[f"{prefix}_typing_qcov"] = typing_record.get(
-        "qcov",
-        "NA",
-    )
-
-    row[f"{prefix}_typing_evalue"] = typing_record.get(
-        "evalue",
-        "NA",
+    row[f"{prefix}_typing_qcov"] = normalize_missing(
+        typing_record.get("qcov")
     )
 
 
@@ -509,14 +625,13 @@ def add_nextclade_record(
             flush=True,
         )
 
-    gene = "HA" if segment == "4" else "NA"
-
-    mapping = NEXTCLADE_GENE_COLUMNS[gene]
+    gene = get_gene_for_segment(segment)
+    mapping = NEXTCLADE_GENE_COLUMNS.get(gene or "", {})
 
     for source_column, target_suffix in mapping.items():
 
-        row[f"{prefix}_{target_suffix}"] = (
-            nextclade_record.get(source_column, "NA") or "NA"
+        row[f"{prefix}_{target_suffix}"] = normalize_missing(
+            nextclade_record.get(source_column)
         )
 
 
@@ -541,9 +656,8 @@ def add_segment_record(
 
     for column in CONSENSUS_COLUMNS:
 
-        row[f"{prefix}_{column}"] = qc.get(
-            column,
-            "NA",
+        row[f"{prefix}_{column}"] = normalize_missing(
+            qc.get(column)
         )
 
     if segment in TYPING_SEGMENTS:
@@ -551,7 +665,7 @@ def add_segment_record(
         add_typing_record(
             row=row,
             segment=segment,
-            consensus_id=consensus_id,
+            record=record,
             typing=typing,
         )
 
@@ -565,25 +679,28 @@ def add_segment_record(
         )
 
 
-def derive_predicted_type_or_lineage(row):
+def derive_ha_na_type(row):
     """Derive an Influenza A subtype or Influenza B lineage."""
 
-    ha = (row.get("seg4_typing") or "NA").strip()
-    na = (row.get("seg6_typing") or "NA").strip()
+    ha_raw = row.get("seg4_typing")
+    na_raw = row.get("seg6_typing")
 
-    ha_missing = ha in ("", "NA")
-    na_missing = na in ("", "NA")
+    ha = "" if is_missing(ha_raw) else str(ha_raw).strip()
+    na = "" if is_missing(na_raw) else str(na_raw).strip()
+
+    ha_missing = not ha
+    na_missing = not na
 
     if not ha_missing and ha in FLU_B_LINEAGES:
         return ha
 
     if ha_missing and na_missing:
-        return "NA"
+        return MISSING_VALUE
 
     if ha_missing:
         return na
 
-    if na_missing:
+    if na_missing or ha == na:
         return ha
 
     return f"{ha}{na}"
@@ -606,10 +723,10 @@ def add_coverage_summary(row):
 
             raw = row.get(
                 f"seg{segment}_{metric}",
-                "NA",
+                MISSING_VALUE,
             )
 
-            if raw in (None, "", "NA"):
+            if is_missing(raw):
                 continue
 
             try:
@@ -620,6 +737,30 @@ def add_coverage_summary(row):
         row[f"avg_genome_{metric}"] = (
             f"{total / segment_count:.2f}"
         )
+
+
+def add_recovered_segment_list(row):
+    """List segment numbers with a consensus ID, semicolon-separated."""
+
+    recovered = [
+        segment
+        for segment in SEGMENTS
+        if not is_missing(row.get(f"seg{segment}_id"))
+    ]
+
+    row["recovered_segments"] = ";".join(recovered) if recovered else MISSING_VALUE
+
+
+def add_missing_segment_list(row):
+    """List segment numbers with no consensus ID, semicolon-separated."""
+
+    missing = [
+        segment
+        for segment in SEGMENTS
+        if is_missing(row.get(f"seg{segment}_id"))
+    ]
+
+    row["missing_segments"] = ";".join(missing) if missing else MISSING_VALUE
 
 
 def build_report(
@@ -641,21 +782,21 @@ def build_report(
 
             platform_combinations = combinations[sample][platform]
 
-            ref_subtypes = sorted(platform_combinations)
+            seg_subtypes = sorted(platform_combinations)
 
-            for ref_subtype_index, ref_subtype in enumerate(
-                ref_subtypes,
+            for seg_subtype_index, seg_subtype in enumerate(
+                seg_subtypes,
                 start=1,
             ):
 
                 row = {
                     "sample": sample,
                     "platform": platform,
-                    "ref_subtype_index": ref_subtype_index,
-                    "ref_subtype": ref_subtype or "NA",
+                    "seg_subtype_index": seg_subtype_index,
+                    "seg_subtype": normalize_missing(seg_subtype),
                 }
 
-                segment_records = platform_combinations[ref_subtype]
+                segment_records = platform_combinations[seg_subtype]
 
                 for segment in SEGMENTS:
 
@@ -667,7 +808,7 @@ def build_report(
                     record = get_single_segment_record(
                         sample=sample,
                         platform=platform,
-                        ref_subtype=ref_subtype,
+                        seg_subtype=seg_subtype,
                         segment=segment,
                         records=records,
                     )
@@ -690,14 +831,18 @@ def build_report(
                             nextclade=nextclade,
                         )
 
-                row["predicted_type_or_lineage"] = (
-                    derive_predicted_type_or_lineage(row)
+                row["HA_NA_type"] = (
+                    derive_ha_na_type(row)
                 )
 
                 add_coverage_summary(row)
 
-                row["flu_db_ver"] = flu_db_ver
-                row["nf_fluab_ver"] = nf_fluab_ver
+                add_recovered_segment_list(row)
+
+                add_missing_segment_list(row)
+
+                row["flu_db_ver"] = normalize_missing(flu_db_ver)
+                row["nf_fluab_ver"] = normalize_missing(nf_fluab_ver)
 
                 rows.append(row)
 
@@ -709,9 +854,11 @@ def get_output_columns():
     columns = [
         "sample",
         "platform",
-        "ref_subtype_index",
-        "ref_subtype",
-        "predicted_type_or_lineage",
+        "seg_subtype_index",
+        "seg_subtype",
+        "HA_NA_type",
+        "recovered_segments",
+        "missing_segments",
     ]
 
     for segment in SEGMENTS:
@@ -735,20 +882,13 @@ def get_output_columns():
                     f"{prefix}_typing",
                     f"{prefix}_typing_pident",
                     f"{prefix}_typing_qcov",
-                    f"{prefix}_typing_evalue",
+                    #f"{prefix}_typing_evalue",
                 ]
             )
 
         if segment in NEXTCLADE_SEGMENTS:
 
-            columns.extend(
-                [
-                    f"{prefix}_clade",
-                    f"{prefix}_proposedSubclade",
-                    f"{prefix}_subclade",
-                    f"{prefix}_nextclade_qc.overallStatus",
-                ]
-            )
+            columns.extend(get_nextclade_output_columns(segment))
 
     columns.extend(
         [
@@ -785,7 +925,7 @@ def write_report(rows, output):
 
             writer.writerow(
                 {
-                    column: row.get(column, "NA")
+                    column: normalize_missing(row.get(column))
                     for column in columns
                 }
             )
@@ -815,8 +955,9 @@ def main():
 
     parser.add_argument(
         "--typing-report",
-        required=True,
-        help="HA/NA/M typing report TSV.",
+        help="HA/NA/M typing report TSV. Optional: the consensus header "
+             "type= field is used for segN_typing; the report only fills "
+             "segN_typing_pident and segN_typing_qcov.",
     )
 
     parser.add_argument(
@@ -841,7 +982,7 @@ def main():
         "-o",
         "--output",
         required=True,
-        help="Output summary report TSV.",
+        help="Output summary report CSV.",
     )
 
     args = parser.parse_args()
@@ -852,8 +993,10 @@ def main():
         args.consensus_report
     )
 
-    typing = read_typing_report(
-        args.typing_report
+    typing = (
+        read_typing_report(args.typing_report)
+        if args.typing_report
+        else {}
     )
 
     nextclade = read_nextclade_report(

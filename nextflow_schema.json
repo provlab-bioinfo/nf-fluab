@@ -45,21 +45,6 @@
             "description": "Parameters used to describe centralised config profiles. These should not be edited.",
             "help_text": "The centralised nf-core configuration profiles use a handful of pipeline parameters to describe themselves. This information is then printed to the Nextflow log when you run a pipeline. You should not need to change these values when you run a pipeline.",
             "properties": {
-                "custom_config_version": {
-                    "type": "string",
-                    "description": "Git commit id for Institutional configs.",
-                    "default": "master",
-                    "hidden": true,
-                    "fa_icon": "fas fa-users-cog"
-                },
-                "custom_config_base": {
-                    "type": "string",
-                    "description": "Base directory for Institutional configs.",
-                    "default": "https://raw.githubusercontent.com/nf-core/configs/master",
-                    "hidden": true,
-                    "help_text": "If you're running offline, Nextflow will not be able to fetch the institutional config files from the internet. If you don't need them, then this is not a problem. If you do need them, you should download the files from the repo and tell Nextflow where to find them with this parameter.",
-                    "fa_icon": "fas fa-users-cog"
-                },
                 "config_profile_name": {
                     "type": "string",
                     "description": "Institutional config name.",
@@ -139,7 +124,7 @@
                     "type": "string",
                     "fa_icon": "far fa-check-circle",
                     "description": "Base URL or local path to location of pipeline test dataset files",
-                    "default": "https://raw.githubusercontent.com/nf-core/test-datasets/",
+                    "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/tests/test_data",
                     "hidden": true
                 },
                 "trace_report_suffix": {
@@ -177,7 +162,7 @@
     "properties": {
         "refbase": {
             "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources"
+            "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/resources"
         },
         "deacon_refdb": {
             "type": "string",
@@ -185,47 +170,35 @@
         },
         "flu_primers": {
             "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources/primers/flu-primers.fa"
-        },
-        "flu_db_msh": {
-            "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources/mashdb/influenzaDB.msh"
-        },
-        "flu_db_fasta": {
-            "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources/mashdb/influenzaDB.fasta"
+            "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/resources/primers/flu-primers.fa"
         },
         "flu_db_ver": {
             "type": "string",
-            "default": "influenzaDB-20261006"
+            "default": 20261006
         },
         "clair3_variant_model": {
             "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources/clair3_models/clair3_models_rerio_pytorch"
+            "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/resources/clair3_models/clair3_models_rerio_pytorch"
         },
         "typing_db": {
             "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources/typing/typing.fa"
+            "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/resources/typing/typing.fa"
         },
         "nextclade_datasets_csv": {
             "type": "string",
-            "default": "/nfs/Genomics_DEV/projects/xdong/deve/nf-fluab/resources/nextclade/nextclade-datasets.csv"
-        },
-        "mashthreshold": {
-            "type": "number",
-            "default": 0.95
+            "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/resources/nextclade/nextclade-datasets.csv"
         },
         "min_hash_coverage": {
             "type": "number",
-            "default": 0.8
+            "default": 0.5
         },
         "min_median_multiplicity": {
             "type": "integer",
-            "default": 10
+            "default": 3
         },
         "max_p_value": {
             "type": "number",
-            "default": 0.01
+            "default": 1e-5
         },
         "mindepth": {
             "type": "integer",
@@ -245,7 +218,7 @@
         },
         "min_blast_ident": {
             "type": "integer",
-            "default": 85
+            "default": 70
         },
         "qcov_hsp_perc": {
             "type": "integer",
@@ -259,8 +232,13 @@
             "type": "number",
             "default": 0.01
         },
-        "fasta": {
-            "type": "string"
+        "fluab_reference_db": {
+            "type": "string",
+            "default": "/nfs/Genomics_DEV/projects/xdong/deve/influenza/nf-fluab/resources/fluab_db/current"
+        },
+        "min_mash_identity": {
+            "type": "number",
+            "default": 0.95
         }
     }
 }
