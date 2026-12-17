@@ -191,7 +191,8 @@ The repository includes local test data under `tests/test_data/` and test config
 
 - nf-fluab was written by Xiaoli Dong.
 - The reference selection components was developed with reference to Dr. Matthew Croxen's influenza pipeline.
-- Andrew Lindsay, Dr. Tarah Lynch and Dr. Matthew Croxen provided extensive technical input.
+- Andrew Lindsay from ProvLab North conducted pipeline testing and validation
+- Dr. Tarah Lynch and Dr. Matthew Croxen provided extensive technical input.
 - The ProvLab South Research Team (kanti Pabbaraju, Kara Gill, Anita Wang) in Calgary generated sequencing data and helped with the pipeline testing and validation.
 
 ## Citations
