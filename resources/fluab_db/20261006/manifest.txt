@@ -1,0 +1,20 @@
+Database name: fluab
+Database version: 2026.11
+Build date: 2026-11-23
+
+Source:
+  NCBI Virus
+  BV-BRC
+
+Build pipeline:
+  fluab-reference-db
+  Pipeline version: 1.0.0
+  Nextflow version: 26.04.6
+
+Databases:
+  Mash database
+  Mapping references
+  Nextclade database
+
+Notes:
+  Initial production release

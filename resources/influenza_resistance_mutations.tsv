@@ -1,0 +1,16 @@
+Drug class	Mechanism(s)	Virus / Subtype	Drug	Drug resistance mutations / Notes
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H1N1) and A(H1N1)pdm09	Oseltamivir	"H274Y, E119G/D, Y155H, I222M/R/K, S246N/G, N294S"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H1N1) and A(H1N1)pdm09	Zanamivir	"Q136K, E119G/D, Y155H, I222R"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H1N1) and A(H1N1)pdm09	Peramivir	"H274Y, Q136K, E119G/D"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H3N2)	Oseltamivir	"E119V/I, R292K, N294S, Del245-248"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H3N2)	Zanamivir	"D151A, R292K, E119I, N294S"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H3N2)	Peramivir	"R292K, E119I"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H5N1)	Oseltamivir	"H274Y, N294S"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H5N1)	Peramivir	H274Y
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H7N9)	Oseltamivir	"R292K, E119V, I222R/K"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H7N9)	Zanamivir	"R292K, I222R"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	A(H7N9)	Peramivir	"R292K, I222R"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	Influenza B virus	Oseltamivir	"R152K, R371K, D198N/E, I222T"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	Influenza B virus	Zanamivir	"R152K, R371K, D198N/E, I222T"
+"NAIs: oseltamivir, zanamivir, and peramivir"	Framework or catalytic NA mutations associated with decreased inhibitor binding	Influenza B virus	Peramivir	"D198N, R152K"
+Polymerase inhibitor: baloxavir	PA (endonuclease)	General	Baloxavir	"I38T/S/M/F/N, E23G/K, A37T, E199G"
