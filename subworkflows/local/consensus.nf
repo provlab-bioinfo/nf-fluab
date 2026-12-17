@@ -26,8 +26,9 @@ workflow CONSENSUS {
         params.major_allele_fraction,
     )
 
-    CONSENSUS_FILTER_AND_RENAME(BCF_CONSENSUS.out.fasta)
-    SEQKIT_FX2TAB(CONSENSUS_FILTER_AND_RENAME.out.filtered_fasta, 'txt')
+    //CONSENSUS_FILTER_AND_RENAME(BCF_CONSENSUS.out.fasta)
+
+   /*  SEQKIT_FX2TAB(CONSENSUS_FILTER_AND_RENAME.out.filtered_fasta, 'txt')
     CONSENSUS_REPORT(SEQKIT_FX2TAB.out.text.join(per_sample_cov).join(CONSENSUS_FILTER_AND_RENAME.out.id_mapping))
 
 
@@ -45,9 +46,8 @@ workflow CONSENSUS {
     )
 
     all_consensus = CONCAT_CONSENSUS.out.fasta
-    report = CONCAT_CONSENSUS_REPORT.out.report
+    report = CONCAT_CONSENSUS_REPORT.out.report */
 
     emit:
-    all_consensus
-    report
+    filtered_fasta = CONSENSUS_FILTER_AND_RENAME.out.filtered_fasta
 }

@@ -10,6 +10,8 @@ include {
     BEDTOOLS_GENOMECOV
 } from '../../modules/nf-core/bedtools/genomecov/main.nf'
 
+include { FILTER_LOW_DEPTH_BED ; PLOT_DEPTH_PYTHON } from '../../modules/local/misc'
+
 include { MINIMAP2_INDEX } from '../../modules/nf-core/minimap2/index/main'
 include { MINIMAP2_ALIGN } from '../../modules/nf-core/minimap2/align/main'
 include {
@@ -18,8 +20,8 @@ include {
 
 workflow MAPPING_LONG {
     take:
-    ch_fastqs       // Queue channel: [ meta, [reads] ]
-    ch_ref_fasta_fai    // Queue channel: [ meta, fasta ]
+    ch_fastqs // Queue channel: [ meta, [reads] ]
+    ch_ref_fasta_fai // Queue channel: [ meta, fasta ]
 
     main:
 
@@ -79,35 +81,43 @@ workflow MAPPING_LONG {
     //ch_unified_bam_bai = MAPPING_ILLUMINA.out.bam_bai.mix(MAPPING_NANOPORE.out.bam_bai)
 
     // 5. SHARED POST-ALIGNMENT ANALYSIS (Coverage Calculation)
-    ch_input_coverage =  ch_bam_bai_filtered
+    ch_input_coverage = ch_bam_bai_filtered
         .join(ch_ref_fasta_fai)
         .multiMap { meta, bam, bai, fasta, fai ->
-            bam_bai:   [meta, bam, bai]
+            bam_bai: [meta, bam, bai]
             fasta_fai: [meta, fasta, fai]
         }
 
     SAMTOOLS_COVERAGE_MAPPING(
         ch_input_coverage.bam_bai,
-        ch_input_coverage.fasta_fai
+        ch_input_coverage.fasta_fai,
     )
     def size = []
     def extension = 'bed'
     def sort = 'true'
 
 
-     //bed file of the low depth regions < params.mindepth
+    //bed file of the low depth regions < params.mindepth
     BEDTOOLS_GENOMECOV(
-         ch_bam_bai_filtered.map {
-            meta, bam, bai ->
-                [meta, bam, 1]
+        ch_bam_bai_filtered.map { meta, bam, bai ->
+            [meta, bam, 1]
         },
         size,
-            extension,
-            sort
+        extension,
+        sort,
+    )
+    FILTER_LOW_DEPTH_BED(
+        BEDTOOLS_GENOMECOV.out.genomecov,
+        params.mindepth,
+    )
+
+    PLOT_DEPTH_PYTHON(
+        BEDTOOLS_GENOMECOV.out.genomecov.join(ch_ref_fasta_fai.map { meta, fasta, fai -> [meta, fasta] })
     )
 
     emit:
     coverage = SAMTOOLS_COVERAGE_MAPPING.out.coverage
-    low_bed =  BEDTOOLS_GENOMECOV.out.genomecov
-    bam_bai  =  ch_bam_bai_filtered
+    perbase_depth_bed = BEDTOOLS_GENOMECOV.out.genomecov
+    perbase_low_depth_bed = FILTER_LOW_DEPTH_BED.out.low_depth
+    bam_bai = ch_bam_bai_filtered
 }

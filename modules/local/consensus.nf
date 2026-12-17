@@ -8,7 +8,8 @@ process CONSENSUS_FILTER_AND_RENAME {
         : 'biocontainers/python:3.12'}"
 
     input:
-    tuple val(meta), path(fasta)
+    tuple val(meta), path(fasta),path(blast_all), path(blast_typing)
+    path(all_db_fasta)
 
     output:
     tuple val(meta), path("${prefix}.fa"), emit: filtered_fasta
@@ -26,10 +27,12 @@ process CONSENSUS_FILTER_AND_RENAME {
         -f ${fasta} \\
         -p ${meta.id} \\
         --platform ${meta.platform} \\
+        --all-blast ${blast_all} \\
+        --all-db-fasta ${all_db_fasta} \\
+        --typing-blast ${blast_typing} \\
         -e ${prefix}.excluded.fa \\
         -m ${prefix}.id_mapping.tsv \\
         -o ${prefix}.fa
-
     """
 }
 process CONSENSUS_REPORT {

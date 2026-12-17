@@ -60,9 +60,7 @@ workflow SEEK_REFERENCES {
         with the best identity for each type.
     */
     MASHFILTER(
-        MASH_SCREEN.out.screen.filter { _meta, screen ->
-            screen.countLines() > 0
-        }
+        MASH_SCREEN.out.screen.filter { _meta, screen -> screen.countLines() > 0}
     )
 
     MASHFILTER.out.screen
