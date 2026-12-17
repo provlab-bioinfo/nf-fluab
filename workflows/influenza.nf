@@ -14,10 +14,7 @@ include { MAPPING_SHORT } from '../subworkflows/local/mapping_short'
 include { MAPPING_LONG } from '../subworkflows/local/mapping_long'
 include { VARIANTS_SHORT } from '../subworkflows/local/variants_short'
 include { VARIANTS_LONG } from '../subworkflows/local/variants_long'
-include {
-    CONSENSUS as CONSENSUS_SHORT ;
-    CONSENSUS as CONSENSUS_LONG
-} from '../subworkflows/local/consensus'
+
 include { TYPING as TYPING_SHORT } from '../subworkflows/local/typing'
 include { TYPING as TYPING_LONG } from '../subworkflows/local/typing'
 include { NEXTCLADE } from '../subworkflows/local/nextclade'
@@ -36,10 +33,10 @@ include {
 include {
     CONSENSUS_FILTER_AND_RENAME as CONSENSUS_FILTER_AND_RENAME_SHORT ;
     CONSENSUS_FILTER_AND_RENAME as CONSENSUS_FILTER_AND_RENAME_LONG ;
-    // CONCAT_CONSENSUS ;
+
     CONSENSUS_REPORT as CONSENSUS_REPORT_SHORT ;
     CONSENSUS_REPORT as CONSENSUS_REPORT_LONG ;
-    // CONCAT_CONSENSUS_REPORT
+
 } from '../modules/local/consensus.nf'
 
 include {
@@ -158,34 +155,6 @@ workflow INFLUENZA {
          ch_combined_consensus
     )
 
-
-    // CONSENSUS_SHORT(
-    //     VARIANTS_SHORT.out.fasta_vcf,
-    //     MAPPING_SHORT.out.perbase_low_depth_bed,
-    //     MAPPING_SHORT.out.coverage,
-    // )
-   // TYPING(CONSENSUS_SHORT.out.filtered_fasta)
-
-    // CONSENSUS_LONG(
-    //     VARIANTS_LONG.out.fasta_vcf,
-    //     MAPPING_LONG.out.low_bed,
-    //     MAPPING_LONG.out.coverage,
-    // )
-
-
-    /*
-     * Combine Illumina and Nanopore consensus FASTAs
-     */
-
-    /* ch_combined_consensus = CONSENSUS_SHORT.out.filtered_fasta
-        .mix(CONSENSUS_LONG.out.filtered_fasta)
-        .map { meta, fasta -> fasta }.collect()
-
-     CONCAT_CONSENSUS(
-       ch_combined_consensus
-    )
- */
-
     ch_consensus_filtered = CONCAT_CONSENSUS.out.fasta
         .filter { fasta -> fasta.size() > 0 && fasta.countFasta() > 0 }
         .map { fasta ->
@@ -199,22 +168,12 @@ workflow INFLUENZA {
 
    VADR_SCAN(ch_consensus_filtered)
 
-    //TYPING(ch_consensus_filtered)
-
     NEXTCLADE(
        ch_consensus_filtered,
         params.nextclade_datasets_csv,
     )
 
 
-
-    // CREATE_SUMMARY_REPORT(
-    //     ch_consensus_filtered,
-    //     CONCAT_CONSENSUS_REPORT.out.report,
-    //     TYPING.out.typing_report.map { _meta, _tsv -> _tsv },
-    //     NEXTCLADE.out.nextclade_report,
-    //     params.flu_db_ver,
-    // )
 
     CREATE_SUMMARY_REPORT(
         ch_consensus_filtered,
