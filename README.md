@@ -199,7 +199,7 @@ The repository includes local test data under `tests/test_data/` and test config
 - CFIA-NCFAD/nf-flu: https://github.com/CFIA-NCFAD/nf-flu
 - INSaFLU: https://insaflu.insa.pt
 - Di Tommaso, P., et al. (2017). Nextflow enables reproducible computational workflows. Nature Biotechnology, 35, 316–319. https://doi.org/10.1038/nbt.3820
-- Li, H., & Durbin, R. (2009). Fast and accurate short read alignment with Burrows–Wheeler transform. Bioinformatics, 25(14), 1754–1760. https://doi.org/10.1093/bioinformatics/btp324
+- Li, H., & Homer, N. (2026). Fast genomic read alignment with minibwa. Bioinformatics. Advance online publication. doi.org
 - Li, H. (2018). Minimap2: pairwise alignment for nucleotide sequences. Bioinformatics, 34(18), 3094–3100. https://doi.org/10.1093/bioinformatics/bty191
 - Garrison, E., & Marth, G. (2012). Haplotype-based variant detection from short-read sequencing. https://arxiv.org/abs/1207.3907
 - Zheng, Z., et al. (2022). Symphonizing pileup and full-alignment for deep learning-based long-read variant calling. Nature Computational Science, 2, 797–803. https://doi.org/10.1038/s43588-022-00387-x
