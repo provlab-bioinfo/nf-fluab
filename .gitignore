@@ -14,4 +14,5 @@ notes.txt
 conf_bk
 assets/clair3_models/*
 resources/clair3_models/*
-resources/fluab_db/*/all_sequences.fasta*
+resources/fluab_db/*
+resources/fluab_db/*/*
