@@ -56,6 +56,9 @@ Summary output:
     Each summary row carries the HA and NA hits matching
     that sample, platform, and subtype.
 
+    The HA and NA hits each carry the Nextclade dataset name
+    that produced the classification (HA_dataset / NA_dataset).
+
     Co-infections:
         A sample evaluated against more than one subtype
         produces one row per subtype, separately for each
@@ -65,10 +68,11 @@ Summary output:
         Missing gene hits or empty input fields are written
         as empty ("").
 
-    Collapsing:
-        Multiple Nextclade results for the same seqName are
-        collapsed when they have the same classification.
-        The first-seen classification wins.
+    Selection:
+        For each gene (HA / NA) and each (sample, platform, subtype)
+        key, the single hit with the highest alignmentScore is kept —
+        regardless of classification.
+        The other hits for the same key are dropped (a warning is logged).
 
 Filtering:
     - Rows with a non-empty "errors" field are excluded.
@@ -112,13 +116,6 @@ PREFIX_COLUMNS = [
     "dataset",
 ]
 
-CLASSIFICATION_COLUMNS = [
-    "clade",
-    "proposedSubclade",
-    "subclade",
-]
-
-
 QC_COLUMN = "qc.overallStatus"
 BAD_QC_VALUE = "bad"
 
@@ -140,12 +137,14 @@ SEQNAME_RE = re.compile(
 
 SUMMARY_GENE_COLUMNS = {
     "HA": {
+        "dataset": "HA_dataset",
         "clade": "HA_clade",
         "proposedSubclade": "HA_proposedSubclade",
         "subclade": "HA_subclade",
         QC_COLUMN: "HA_nextclade_qc.overallStatus",
     },
     "NA": {
+        "dataset": "NA_dataset",
         "clade": "NA_clade",
         "proposedSubclade": "NA_proposedSubclade",
         "subclade": "NA_subclade",
@@ -159,16 +158,34 @@ SUMMARY_COLUMNS = [
     "platform",
     "ref_subtype",
     "seg4_id",
+    "HA_dataset",
     "HA_clade",
     "HA_proposedSubclade",
     "HA_subclade",
     "HA_nextclade_qc.overallStatus",
     "seg6_id",
+    "NA_dataset",
     "NA_clade",
     "NA_proposedSubclade",
     "NA_subclade",
     "NA_nextclade_qc.overallStatus",
 ]
+
+
+def _to_float(value, default):
+    """Convert value to float, or return default on failure."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def hit_rank(row):
+    """
+    Rank a Nextclade hit for summary selection: higher alignmentScore
+    is better. Returns a float (the alignmentScore, or -1 if missing).
+    """
+    return _to_float(row.get("alignmentScore"), -1.0)
 
 
 def parse_seqname(seqname):
@@ -198,16 +215,19 @@ def get_dataset_name(filename):
     """
     Extract the Nextclade dataset name from the output filename.
 
-    Example:
-        all_consensus.nextclade.nextstrain---flu---h3n2---ha---CY163680.nextclade.tsv
+    Handles both:
+        all_consensus.nextclade.<dataset>.nextclade.tsv
+        all_consensus.<dataset>.nextclade.tsv
 
-    Returns:
-        nextstrain/flu/h3n2/ha/CY163680
+    Example:
+        all_consensus.nextstrain---flu---h3n2---ha---CY163680.nextclade.tsv
+        -> nextstrain/flu/h3n2/ha/CY163680
     """
 
     basename = os.path.basename(filename)
 
     dataset = basename.removeprefix("all_consensus.nextclade.")
+    dataset = dataset.removeprefix("all_consensus.")
     dataset = dataset.removesuffix(".nextclade.tsv")
 
     dataset = dataset.replace("---", "/")
@@ -272,15 +292,6 @@ def collect_union_columns(files):
             columns.append(field)
 
     return columns
-
-
-def classification_key(row):
-    """Return the classification tuple used for summary collapsing."""
-
-    return tuple(
-        (row.get(column) or "").strip()
-        for column in CLASSIFICATION_COLUMNS
-    )
 
 
 def aggregate_gene(files, union_columns):
@@ -447,11 +458,9 @@ def write_summary(ha_rows, na_rows, output_base, delimiter):
 
     One row per (sample, platform, subtype).
 
-    HA and NA hits are matched using all three fields:
-        sample, platform, subtype
-
-    Multiple results for the same seqName and classification
-    are collapsed. The first-seen classification wins.
+    For each gene (HA / NA) and each (sample, platform, subtype) key,
+    only the single hit with the highest alignmentScore is kept —
+    regardless of classification.
 
     Missing values are written as empty ("") — not "NA".
     """
@@ -459,50 +468,16 @@ def write_summary(ha_rows, na_rows, output_base, delimiter):
     ext = ".tsv" if delimiter == "\t" else ".csv"
     output_file = output_base + ext
 
-    # Per-gene collapse:
-    # (seqName, classification) -> first row
-    collapsed = {
-        "HA": {},
-        "NA": {},
-    }
-
-    counts = {
-        "HA": 0,
-        "NA": 0,
-    }
-
-    for gene, rows in (("HA", ha_rows), ("NA", na_rows)):
-        for row in rows:
-            seqname = row.get("seqName", "")
-
-            key = (
-                seqname,
-                classification_key(row),
-            )
-
-            if key in collapsed[gene]:
-                counts[gene] += 1
-                continue
-
-            collapsed[gene][key] = row
-
-        if counts[gene]:
-            print(
-                f"  summary {gene}: collapsed "
-                f"{counts[gene]} duplicate "
-                f"(seqName, classification) rows from "
-                f"{len(rows)} long-format rows",
-                flush=True,
-            )
-
     # Collect hits by (sample, platform, subtype).
+    # For each gene, keep the single hit with the highest alignmentScore.
     by_key = {}
     order = []
 
     for gene in ("HA", "NA"):
+        rows = ha_rows if gene == "HA" else na_rows
         expected_seg = "4" if gene == "HA" else "6"
 
-        for row in collapsed[gene].values():
+        for row in rows:
             seqname = row.get("seqName", "")
             parsed = parse_seqname(seqname)
 
@@ -540,12 +515,33 @@ def write_summary(ha_rows, na_rows, output_base, delimiter):
                 order.append(key)
 
             if entry[gene] is not None:
-                print(
-                    f"WARNING: Multiple distinct {gene} "
-                    f"classifications for {key}; keeping first "
-                    f"({entry[gene][0]!r} over {seqname!r})",
-                    flush=True,
-                )
+                prev_seqname, prev_row = entry[gene]
+                prev_rank = hit_rank(prev_row)
+                new_rank = hit_rank(row)
+
+                if new_rank > prev_rank:
+                    print(
+                        f"WARNING: Multiple {gene} hits for {key}; "
+                        f"replacing {prev_seqname!r} (dataset="
+                        f"{prev_row.get('dataset', '?')!r}, "
+                        f"alignmentScore={prev_rank:.1f}) with "
+                        f"{seqname!r} (dataset="
+                        f"{row.get('dataset', '?')!r}, "
+                        f"alignmentScore={new_rank:.1f})",
+                        flush=True,
+                    )
+                    entry[gene] = (seqname, row)
+                else:
+                    print(
+                        f"WARNING: Multiple {gene} hits for {key}; "
+                        f"keeping {prev_seqname!r} (dataset="
+                        f"{prev_row.get('dataset', '?')!r}, "
+                        f"alignmentScore={prev_rank:.1f}) over "
+                        f"{seqname!r} (dataset="
+                        f"{row.get('dataset', '?')!r}, "
+                        f"alignmentScore={new_rank:.1f})",
+                        flush=True,
+                    )
                 continue
 
             entry[gene] = (seqname, row)
