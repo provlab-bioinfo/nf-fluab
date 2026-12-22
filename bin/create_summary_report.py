@@ -8,8 +8,7 @@ Create an influenza analysis summary report for the nf-fluab pipeline.
 Inputs:
 1. all_consensus.fasta
 2. report/all_consensus_report.tsv
-3. (optional) typing/all_consensus.subtype.tsv
-4. nextclade/ha_na_nextclade_report.tsv
+3. nextclade/ha_na_nextclade_report.tsv
 
 Consensus FASTA headers use:
 
@@ -33,7 +32,7 @@ Legacy consensus IDs without a platform field are also supported:
 
     >sample-segN|SUBTYPE ref=ACCESSION|SUBTYPE
 
-For legacy IDs, platform is reported as "None".
+For legacy IDs, platform is reported as empty.
 
 Segment subtype (seg_subtype)
 ------------------------------
@@ -43,28 +42,28 @@ seg_subtype is extracted from the subtype field of the consensus ID:
     >sample-segN|platform|SUBTYPE
 
 In the current pipeline, that subtype is the all-DB BLAST best-hit
-subtype written into the consensus ID by consensus_filter_and_rename.py.
+subtype written into the consensus ID by consensus_filter_and_rename.py,
+or "unassigned" when no subtype is available.
 
-When the consensus ID subtype is missing ("None"), grouping depends on
-whether the sample/platform is a coinfection (more than one non-None ID
-subtype across its segments):
+When the consensus ID subtype is unassigned, grouping depends on
+whether the sample/platform is a coinfection (more than one assigned
+ID subtype across its segments):
 
-- Single infection (exactly one non-None ID subtype): the None segment
-  is grouped into that one subtype's row.
-- Coinfection (more than one non-None ID subtype): the None segment is
-  kept as its own group (seg_subtype = "None"), not merged into a
-  subtype row.
+- Single infection (exactly one assigned ID subtype): the unassigned
+  segment is grouped into that one subtype's row.
+- Coinfection (more than one assigned ID subtype): the unassigned
+  segment is kept as its own group (seg_subtype = "unassigned").
 
 The consensus ID itself is not modified: segN_id still carries the
-original ID (with "None" where applicable).
+original ID (with "unassigned" where applicable).
 
 seg_subtype is used to group consensus segments.
 
 seg_subtype_index is the 1-based ordinal of seg_subtype within each
 sample/platform combination, assigned in sorted order.
 
-Typing results (segN_typing, segN_typing_pident, segN_typing_qcov)
--------------------------------------------------------------------
+Typing results (segN_typing)
+----------------------------
 
 Typing results are included for seg4 (HA), seg6 (NA), and seg7 (M).
 
@@ -75,12 +74,7 @@ header when present:
     type=N2   (seg6)
     type=A    (seg7)
 
-If the header has no "type=" field, the value falls back to the typing
-report's subtype column when --typing-report is provided, and otherwise
-to "None".
-
-segN_typing_pident and segN_typing_qcov are taken from the typing report
-(--typing-report) when it is provided; otherwise they are "None".
+If the header has no "type=" field, the value is empty.
 
 HA and NA type (HA_NA_type)
 ---------------------------
@@ -92,7 +86,7 @@ Derived from the HA (seg4) and NA (seg6) typing results:
 - Influenza B: seg4_typing is the lineage
       (Victoria or Yamagata); seg6_typing is ignored.
 - If only one typing result is available, that result is used.
-- If neither is available, the value is "None".
+- If neither is available, the value is empty.
 
 Per-row genome coverage summary
 --------------------------------
@@ -113,8 +107,8 @@ combination, semicolon-separated (e.g. "1;2;3;4;5;6;7;8").
 missing_segments lists the segment numbers without a consensus ID,
 semicolon-separated (e.g. "2;3;5").
 
-When all eight segments are recovered, missing_segments is "None".
-When no segments are recovered, both columns are "None".
+When all eight segments are recovered, missing_segments is empty.
+When no segments are recovered, both columns are empty.
 
 Run-level provenance
 --------------------
@@ -134,8 +128,10 @@ import re
 from collections import defaultdict
 
 
-MISSING_VALUE = "None"
+MISSING_VALUE = ""
 MISSING_TOKENS = {"", "NA", "N/A", "NONE", "NULL", "NAN"}
+
+UNASSIGNED_SUBTYPE = "unassigned"
 
 SEGMENTS = ("1", "2", "3", "4", "5", "6", "7", "8")
 
@@ -158,9 +154,6 @@ COVERAGE_SUMMARY_METRICS = [
 
 TYPING_COLUMNS = [
     "typing",
-    "typing_pident",
-    "typing_qcov",
-    #"typing_evalue",
 ]
 
 NEXTCLADE_GENE_COLUMNS = {
@@ -206,8 +199,22 @@ def is_missing(value):
     return str(value).strip().upper() in MISSING_TOKENS
 
 
+def is_unassigned(value):
+    """Return True if the value is the 'unassigned' subtype marker."""
+
+    return str(value or "").strip().lower() == UNASSIGNED_SUBTYPE
+
+
+def is_assigned_subtype(value):
+    """
+    Return True for a real assigned subtype: not missing, not 'unassigned'.
+    """
+
+    return not is_missing(value) and not is_unassigned(value)
+
+
 def normalize_missing(value, default=MISSING_VALUE):
-    """Normalize missing placeholders to MISSING_VALUE ('None')."""
+    """Normalize missing placeholders to MISSING_VALUE (empty)."""
 
     if is_missing(value):
         return default
@@ -385,22 +392,6 @@ def read_consensus_report(path):
     return records
 
 
-def read_typing_report(path):
-    """Index typing records by seqid (with fallback to qseqid)."""
-
-    records = {}
-
-    for row in read_tsv(path):
-
-        raw_id = row.get("seqid") or row.get("qseqid") or ""
-        seq_id = normalize_seq_id(raw_id)
-
-        if seq_id:
-            records[seq_id] = row
-
-    return records
-
-
 def read_nextclade_report(path):
     """
     Read the HA/NA Nextclade short report.
@@ -470,25 +461,26 @@ def get_consensus_rows(fasta_records):
     """
     Group consensus records by sample, platform, and segment subtype.
 
-    The grouping subtype is the consensus ID subtype when present.
+    The grouping subtype is the consensus ID subtype when it is a real
+    assigned subtype (not missing, not "unassigned").
 
-    When the ID subtype is missing ("None"):
-      - single infection (exactly one non-None ID subtype for this
+    When the ID subtype is missing or "unassigned":
+      - single infection (exactly one assigned ID subtype for this
         sample/platform): group into that one subtype's row.
-      - coinfection (more than one non-None ID subtype): keep the
-        None subtype as its own group (seg_subtype = "None").
+      - coinfection (more than one assigned ID subtype): keep the
+        unassigned segment as its own group (seg_subtype = "unassigned").
 
     The consensus ID subtype is preserved on the record (consensus_id)
     so the output segN_id still carries the original ID.
     """
 
-    # Per sample/platform: the set of non-missing ID subtypes
-    non_none_subtypes = defaultdict(set)
+    # Per sample/platform: the set of real assigned ID subtypes.
+    assigned_subtypes = defaultdict(set)
     for record in fasta_records.values():
         sp = (record["sample"], record["platform"])
         id_sub = record["subtype"]
-        if not is_missing(id_sub):
-            non_none_subtypes[sp].add(id_sub)
+        if is_assigned_subtype(id_sub):
+            assigned_subtypes[sp].add(id_sub)
 
     combinations = defaultdict(
         lambda: defaultdict(
@@ -507,16 +499,17 @@ def get_consensus_rows(fasta_records):
 
         id_subtype = record["subtype"]
 
-        if is_missing(id_subtype):
-            sp_subtypes = non_none_subtypes.get(sp, set())
+        if is_assigned_subtype(id_subtype):
+            grouping_subtype = id_subtype
+        else:
+            sp_subtypes = assigned_subtypes.get(sp, set())
             if len(sp_subtypes) == 1:
-                # single infection: group into the one ID subtype row
+                # single infection: group into the one assigned subtype row
                 grouping_subtype = next(iter(sp_subtypes))
             else:
-                # coinfection (or no ID subtypes): own None group
-                grouping_subtype = MISSING_VALUE
-        else:
-            grouping_subtype = id_subtype
+                # coinfection (or no assigned subtypes):
+                # own unassigned group
+                grouping_subtype = UNASSIGNED_SUBTYPE
 
         combinations[sample][platform][grouping_subtype][segment].append(
             {
@@ -582,26 +575,12 @@ def add_typing_record(
     row,
     segment,
     record,
-    typing,
 ):
 
     prefix = f"seg{segment}"
-    consensus_id = record["consensus_id"]
 
-    header_type = record.get("typing") or ""
-
-    typing_record = typing.get(consensus_id, {}) if typing else {}
-
-    subtype = header_type if header_type else typing_record.get("subtype")
-
-    row[f"{prefix}_typing"] = normalize_missing(subtype)
-
-    row[f"{prefix}_typing_pident"] = normalize_missing(
-        typing_record.get("pident")
-    )
-
-    row[f"{prefix}_typing_qcov"] = normalize_missing(
-        typing_record.get("qcov")
+    row[f"{prefix}_typing"] = normalize_missing(
+        record.get("typing")
     )
 
 
@@ -640,7 +619,6 @@ def add_segment_record(
     segment,
     record,
     consensus_qc,
-    typing,
     nextclade,
 ):
 
@@ -666,7 +644,6 @@ def add_segment_record(
             row=row,
             segment=segment,
             record=record,
-            typing=typing,
         )
 
     if segment in NEXTCLADE_SEGMENTS:
@@ -766,7 +743,6 @@ def add_missing_segment_list(row):
 def build_report(
     fasta_records,
     consensus_qc,
-    typing,
     nextclade,
     flu_db_ver,
     nf_fluab_ver,
@@ -827,7 +803,6 @@ def build_report(
                             segment=segment,
                             record=record,
                             consensus_qc=consensus_qc,
-                            typing=typing,
                             nextclade=nextclade,
                         )
 
@@ -880,9 +855,6 @@ def get_output_columns():
             columns.extend(
                 [
                     f"{prefix}_typing",
-                    f"{prefix}_typing_pident",
-                    f"{prefix}_typing_qcov",
-                    #f"{prefix}_typing_evalue",
                 ]
             )
 
@@ -954,13 +926,6 @@ def main():
     )
 
     parser.add_argument(
-        "--typing-report",
-        help="HA/NA/M typing report TSV. Optional: the consensus header "
-             "type= field is used for segN_typing; the report only fills "
-             "segN_typing_pident and segN_typing_qcov.",
-    )
-
-    parser.add_argument(
         "--nextclade-report",
         required=True,
         help="HA/NA Nextclade short report TSV.",
@@ -993,12 +958,6 @@ def main():
         args.consensus_report
     )
 
-    typing = (
-        read_typing_report(args.typing_report)
-        if args.typing_report
-        else {}
-    )
-
     nextclade = read_nextclade_report(
         args.nextclade_report
     )
@@ -1006,7 +965,6 @@ def main():
     rows = build_report(
         fasta_records=fasta_records,
         consensus_qc=consensus_qc,
-        typing=typing,
         nextclade=nextclade,
         flu_db_ver=args.flu_db_ver,
         nf_fluab_ver=args.nf_fluab_ver,

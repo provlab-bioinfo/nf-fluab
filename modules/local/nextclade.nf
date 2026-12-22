@@ -91,9 +91,12 @@ process AGG_NEXTCLADE_HA_NA {
     path nextclade_csvs
 
     output:
-    path "*-nextclade_ha_na.short.tsv", emit: report
-    path "*-nextclade_ha.long.tsv", emit: ha_long
-    path "*-nextclade_na.long.tsv", emit: na_long
+    path "*-nextclade_ha_na.short.tsv", emit: report_tsv
+    path "*-nextclade_ha_na.short.csv", emit: report_csv
+    path "*-nextclade_ha.long.tsv", emit: ha_long_tsv
+    path "*-nextclade_na.long.tsv", emit: na_long_tsv
+    path "*-nextclade_ha.long.csv", emit: ha_long_csv
+    path "*-nextclade_na.long.csv", emit: na_long_csv
 
     script:
     def args = task.ext.args ?: ''

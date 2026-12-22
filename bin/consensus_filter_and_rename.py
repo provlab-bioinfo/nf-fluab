@@ -8,6 +8,9 @@ import sys
 
 TYPING_TYPE_SEGMENTS = {"4", "6", "7"}
 
+# Marker for an unassigned subtype in the FASTA header ID.
+SUBTYPE_MISSING = "unassigned"
+
 
 def readFasta(fasta):
     id2seq = defaultdict(str)
@@ -75,14 +78,14 @@ def parse_fasta_subtypes(fasta_path):
             acc = parts[0].split()[0] if parts and parts[0].strip() else ""
             subtype = parts[3].strip() if len(parts) > 3 else ""
             if acc:
-                acc_to_subtype[acc] = subtype or "None"
+                acc_to_subtype[acc] = subtype or SUBTYPE_MISSING
     return acc_to_subtype
 
 
 def parse_typing_subtype(sseqid):
     """Extract subtype/type from typing sseqid like 'KC853765~~6~~N9'."""
     parts = sseqid.split("~~")
-    return parts[2].strip() if len(parts) > 2 and parts[2].strip() else "None"
+    return parts[2].strip() if len(parts) > 2 and parts[2].strip() else SUBTYPE_MISSING
 
 
 def _to_float(value, default):
@@ -132,7 +135,7 @@ def best_hit_subtype_by_qseqid(blast_rows, subtype_lookup=None):
             subtype = parse_typing_subtype(sseqid)
         else:
             acc = sseqid.split()[0] if sseqid else ""
-            subtype = subtype_lookup.get(acc, "None")
+            subtype = subtype_lookup.get(acc, SUBTYPE_MISSING)
 
         key = (
             _to_float(row.get("pident"), -1.0),
@@ -153,13 +156,15 @@ def reheader(id2desc, seqPrefix, platform, subtype_by_seqid, typing_type_by_seqi
 
         {sample}-seg{N}|{platform}|{SUBTYPE}
 
-    SUBTYPE comes from the all-DB BLAST best hit (subtype_by_seqid).
+    SUBTYPE comes from the all-DB BLAST best hit (subtype_by_seqid),
+    or "unassigned" when no subtype is available.
 
     For segments 4, 6, 7, the header also gets:
 
         type=<typing-DB best-hit subtype>
 
-    appended after the ref= field, when a typing hit is available.
+    appended after the ref= field when a typing hit is available.
+    When there is no typing hit, the type= field is omitted.
 
     ref= always carries the ORIGINAL reference accession and subtype
     (from the input header), not the BLAST-derived subtype.
@@ -214,7 +219,10 @@ def reheader(id2desc, seqPrefix, platform, subtype_by_seqid, typing_type_by_seqi
             continue
 
         blast_subtype = subtype_by_seqid.get(seqid)
-        tag = blast_subtype if blast_subtype not in (None, "", "None") else "None"
+        if blast_subtype in (None, "", "None", SUBTYPE_MISSING):
+            tag = SUBTYPE_MISSING
+        else:
+            tag = blast_subtype
 
         newid = f"{clean_prefix}-seg{segid}|{platform}|{tag}"
 
@@ -230,10 +238,14 @@ def reheader(id2desc, seqPrefix, platform, subtype_by_seqid, typing_type_by_seqi
         # ref= keeps the ORIGINAL reference accession + subtype
         id2ref[seqid] = (seqid, ref_subtype)
 
-        # type= only for segments 4, 6, 7, from the typing DB best hit
+        # type= only for segments 4, 6, 7, from the typing DB best hit;
+        # omitted when there is no typing hit.
         if segid in TYPING_TYPE_SEGMENTS:
             typing_type = typing_type_by_seqid.get(seqid)
-            id2type[seqid] = typing_type if typing_type not in (None, "", "None") else "None"
+            if typing_type in (None, "", "None", SUBTYPE_MISSING):
+                id2type[seqid] = None
+            else:
+                id2type[seqid] = typing_type
         else:
             id2type[seqid] = None
 
@@ -261,7 +273,7 @@ def write_fasta(output, sorted_by_new_id, id2ref, id2type, id2seq):
             else:
                 header = f">{newid} ref={ref_acc}"
 
-            if typing_type is not None:
+            if typing_type:
                 header += f" type={typing_type}"
 
             out_f.write(header + "\n")
@@ -283,7 +295,9 @@ def main():
             "Filter consensus sequences by ambiguity ratio, rename surviving "
             "FASTA headers as {sample}-seg{N}|{platform}|{SUBTYPE} using the "
             "best hit of the all-DB BLAST. For segments 4, 6, 7, append "
-            "type=<typing-DB best-hit subtype> after ref=."
+            "type=<typing-DB best-hit subtype> after ref= when a typing hit "
+            "exists. Missing subtypes are written as 'unassigned'; the type= "
+            "field is omitted when there is no typing hit."
         )
     )
 

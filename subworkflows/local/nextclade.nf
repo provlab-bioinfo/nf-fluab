@@ -40,7 +40,7 @@ workflow NEXTCLADE {
     AGG_NEXTCLADE_HA_NA(
         NEXTCLADE_RUN.out.tsv.map { _sample, _dataset, _nextclade_tsv -> _nextclade_tsv }.collect()
     )
-    nextclade_report = AGG_NEXTCLADE_HA_NA.out.report
+    nextclade_report = AGG_NEXTCLADE_HA_NA.out.report_tsv
     emit:
     nextclade_report
     versions = ch_versions

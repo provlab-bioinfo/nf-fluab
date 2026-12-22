@@ -19,26 +19,26 @@ Only Nextclade datasets for:
 
 are included.
 
-Outputs:
-    <prefix>-nextclade_ha.long.tsv
+Outputs (TSV and CSV for each):
+    <prefix>-nextclade_ha.long.tsv / .csv
         Segment 4 rows, union header of HA files.
-        Includes sample and platform columns.
+        Includes sample, platform, source_file, dataset columns.
 
-    <prefix>-nextclade_na.long.tsv
+    <prefix>-nextclade_na.long.tsv / .csv
         Segment 6 rows, union header of NA files.
-        Includes sample and platform columns.
+        Includes sample, platform, source_file, dataset columns.
 
-    <prefix>-nextclade_ha_na.short.tsv
+    <prefix>-nextclade_ha_na.short.tsv / .csv
         One row per (sample, platform, subtype), wide HA/NA summary.
 
 Long-format output (per gene):
     - One row per surviving input row.
-    - Header is source_file, dataset, sample, platform,
+    - Header is sample, platform, source_file, dataset,
       followed by the union of all columns across that gene's
       input files.
     - sample and platform are parsed from seqName.
-    - A file that lacks a given column contributes "NA" for
-      that column in its rows.
+    - A file that lacks a given column contributes an empty value
+      for that column in its rows.
     - Multiple hits per sample are preserved.
     - No deduplication or collapsing across files.
 
@@ -63,7 +63,7 @@ Summary output:
 
     Missing values:
         Missing gene hits or empty input fields are written
-        as "NA".
+        as empty ("").
 
     Collapsing:
         Multiple Nextclade results for the same seqName are
@@ -97,24 +97,14 @@ GENE_NAMES = {
 
 
 LONG_FILENAME_TEMPLATE = {
-    "HA": "{prefix}-nextclade_ha.long.tsv",
-    "NA": "{prefix}-nextclade_na.long.tsv",
+    "HA": "{prefix}-nextclade_ha.long",
+    "NA": "{prefix}-nextclade_na.long",
 }
 
 
-SUMMARY_FILENAME_TEMPLATE = (
-    "{prefix}-nextclade_ha_na.short.tsv"
-)
+SUMMARY_FILENAME_TEMPLATE = "{prefix}-nextclade_ha_na.short"
 
 
-# Explicit columns added to both long-format outputs.
-# sample and platform are extracted from seqName.
-""" PREFIX_COLUMNS = [
-    "source_file",
-    "dataset",
-    "sample",
-    "platform",
-] """
 PREFIX_COLUMNS = [
     "sample",
     "platform",
@@ -132,6 +122,7 @@ CLASSIFICATION_COLUMNS = [
 QC_COLUMN = "qc.overallStatus"
 BAD_QC_VALUE = "bad"
 
+MISSING = ""
 
 # Expected seqName:
 #   <sample>-seg<segment>|<platform>|<subtype>
@@ -299,6 +290,8 @@ def aggregate_gene(files, union_columns):
     sample and platform are extracted from seqName.
 
     No collapsing happens here. Multiple hits are preserved.
+
+    Empty input fields are written as empty ("") — not "NA".
     """
 
     rows = []
@@ -383,7 +376,7 @@ def aggregate_gene(files, union_columns):
 
                 for column in union_columns:
                     value = (row.get(column) or "").strip()
-                    out[column] = value if value else "NA"
+                    out[column] = value if value else MISSING
 
                 rows.append(out)
                 kept_rows += 1
@@ -399,13 +392,19 @@ def aggregate_gene(files, union_columns):
     return rows
 
 
-def write_gene(rows, union_columns, output_file):
+def write_gene(rows, union_columns, output_base, delimiter):
     """
     Write one gene's long-format table.
 
     Column order:
-        source_file, dataset, sample, platform, union columns
+        sample, platform, source_file, dataset, union columns
+
+    output_base is the path without extension; the extension is
+    derived from the delimiter (".tsv" or ".csv").
     """
+
+    ext = ".tsv" if delimiter == "\t" else ".csv"
+    output_file = output_base + ext
 
     output_dir = os.path.dirname(output_file)
 
@@ -428,7 +427,7 @@ def write_gene(rows, union_columns, output_file):
         writer = csv.DictWriter(
             out_fh,
             fieldnames=fieldnames,
-            delimiter="\t",
+            delimiter=delimiter,
             extrasaction="ignore",
         )
 
@@ -442,7 +441,7 @@ def write_gene(rows, union_columns, output_file):
     )
 
 
-def write_summary(ha_rows, na_rows, output_file):
+def write_summary(ha_rows, na_rows, output_base, delimiter):
     """
     Build the wide summary.
 
@@ -453,7 +452,12 @@ def write_summary(ha_rows, na_rows, output_file):
 
     Multiple results for the same seqName and classification
     are collapsed. The first-seen classification wins.
+
+    Missing values are written as empty ("") — not "NA".
     """
+
+    ext = ".tsv" if delimiter == "\t" else ".csv"
+    output_file = output_base + ext
 
     # Per-gene collapse:
     # (seqName, classification) -> first row
@@ -562,9 +566,9 @@ def write_summary(ha_rows, na_rows, output_file):
             "ref_subtype": subtype,
         }
 
-        # Initialize all summary columns to NA.
+        # Initialize all summary columns to empty.
         for column in SUMMARY_COLUMNS:
-            record.setdefault(column, "NA")
+            record.setdefault(column, MISSING)
 
         for gene in ("HA", "NA"):
             hit = entry[gene]
@@ -579,7 +583,7 @@ def write_summary(ha_rows, na_rows, output_file):
                 print(
                     f"WARNING: Surviving {gene} row for {key} "
                     f"has bad QC ({seqname!r}); writing "
-                    f"{gene} columns as NA",
+                    f"{gene} columns as empty",
                     flush=True,
                 )
                 continue
@@ -593,7 +597,7 @@ def write_summary(ha_rows, na_rows, output_file):
             for long_col, summary_col in (
                 SUMMARY_GENE_COLUMNS[gene].items()
             ):
-                value = row.get(long_col, "NA") or "NA"
+                value = row.get(long_col, MISSING) or MISSING
                 record[summary_col] = value
 
         rows_out.append(record)
@@ -615,7 +619,7 @@ def write_summary(ha_rows, na_rows, output_file):
         writer = csv.DictWriter(
             out_fh,
             fieldnames=SUMMARY_COLUMNS,
-            delimiter="\t",
+            delimiter=delimiter,
             extrasaction="ignore",
         )
 
@@ -652,10 +656,10 @@ def main():
         "--output-prefix",
         required=True,
         help=(
-            "Prefix for output TSV files. Produces "
-            "<prefix>-nextclade_ha.long.tsv, "
-            "<prefix>-nextclade_na.long.tsv, and "
-            "<prefix>-nextclade_ha_na.short.tsv."
+            "Prefix for output files. Produces "
+            "<prefix>-nextclade_ha.long.{tsv,csv}, "
+            "<prefix>-nextclade_na.long.{tsv,csv}, and "
+            "<prefix>-nextclade_ha_na.short.{tsv,csv}."
         ),
     )
 
@@ -729,15 +733,13 @@ def main():
 
         long_rows_by_gene[gene] = rows
 
-        output_file = LONG_FILENAME_TEMPLATE[gene].format(
+        output_base = LONG_FILENAME_TEMPLATE[gene].format(
             prefix=args.output_prefix,
         )
 
-        write_gene(
-            rows,
-            union_columns,
-            output_file,
-        )
+        # Write both TSV and CSV
+        write_gene(rows, union_columns, output_base, "\t")
+        write_gene(rows, union_columns, output_base, ",")
 
         wrote_any = True
 
@@ -753,15 +755,12 @@ def main():
     na_rows = long_rows_by_gene.get("NA", [])
 
     if ha_rows or na_rows:
-        summary_file = SUMMARY_FILENAME_TEMPLATE.format(
+        summary_base = SUMMARY_FILENAME_TEMPLATE.format(
             prefix=args.output_prefix,
         )
 
-        write_summary(
-            ha_rows,
-            na_rows,
-            summary_file,
-        )
+        write_summary(ha_rows, na_rows, summary_base, "\t")
+        write_summary(ha_rows, na_rows, summary_base, ",")
 
 
 if __name__ == "__main__":

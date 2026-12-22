@@ -83,34 +83,37 @@ def main():
         "dehosted_avg_len",
     ]
 
+    # Left join from input: all input samples are kept.
+    # Samples with no dehosted row (e.g. filtered out because they had
+    # zero reads after dehosting) are kept with dehosted counts = 0.
     report = input_df[input_cols].merge(
         dehosted_df[dehosted_cols],
         on="sample",
-        how="outer",
+        how="left",
         validate="one_to_one",
     )
 
-    # Make sure all samples are present at both stages
-    required_counts = [
-        "input_num_reads",
-        "dehosted_num_reads",
-    ]
+    report["dehosted_num_reads"] = report["dehosted_num_reads"].fillna(0)
+    report["dehosted_total_bases"] = report["dehosted_total_bases"].fillna(0)
+    report["dehosted_avg_len"] = report["dehosted_avg_len"].fillna(0)
 
-    missing = report[report[required_counts].isna().any(axis=1)]
-
-    if not missing.empty:
+    # Ensure all input samples are present (input is the base)
+    if report["input_num_reads"].isna().any():
+        missing = report.loc[report["input_num_reads"].isna(), "sample"]
         raise ValueError(
-            "Samples are missing from one or more QC stages: "
-            + ", ".join(missing["sample"].astype(str))
+            "Samples are missing from input QC summary: "
+            + ", ".join(missing.astype(str))
         )
 
     # Calculate read retention percentage relative to input
     report["dehosted_pct_of_input"] = (
-        report["dehosted_num_reads"] / report["input_num_reads"] * 100
-    )
+        report["dehosted_num_reads"]
+        / report["input_num_reads"].replace(0, float("nan"))
+        * 100
+    ).round(1)
+    report["dehosted_pct_of_input"] = report["dehosted_pct_of_input"].fillna(0)
 
-    # Round percentages and average lengths
-    report["dehosted_pct_of_input"] = report["dehosted_pct_of_input"].round(1)
+    # Round average lengths
     report["input_avg_len"] = report["input_avg_len"].round(1)
     report["dehosted_avg_len"] = report["dehosted_avg_len"].round(1)
 

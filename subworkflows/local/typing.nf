@@ -15,7 +15,7 @@ workflow TYPING {
     fasta // channel: [ val(meta), path(contig) ]
 
     main:
-    def internal_db_files = file("${params.fluab_reference_db}/all_sequences.fasta*", checkIfExists: true)
+    def internal_db_files = files("${params.fluab_reference_db}/all_sequences.fasta*", checkIfExists: true)
     //def ref_fasta         = file("${params.fluab_reference_db}/all_sequences.fasta", checkIfExists: true)
     def typing_db         = file(params.typing_db, checkIfExists: true)
     def blast_cols        = "qseqid,sseqid,pident,length,mismatch,gapopen,qstart,qend,sstart,send,evalue,bitscore,qlen,slen,qcovs"
