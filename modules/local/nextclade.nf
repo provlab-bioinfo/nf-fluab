@@ -1,10 +1,6 @@
 process NEXTCLADE_DATASET_GET {
     tag "${dataset_name}"
-
-    conda "bioconda::nextclade=3.23.0"
-    container "${workflow.containerEngine == 'singularity' && !task.ext.singularity_pull_docker_container
-        ? 'https://depot.galaxyproject.org/singularity/nextclade:3.23.0--h9ee0642_0'
-        : 'biocontainers/nextclade:3.23.0--h9ee0642_0'}"
+    label 'process_single'
 
     input:
     val dataset
@@ -14,25 +10,32 @@ process NEXTCLADE_DATASET_GET {
     path ("versions.yml"), emit: versions
 
     script:
-    // println("DEBUG dataset.name----------------- = ${dataset.name}")
-    // println("DEBUG dataset contents:")
-    // println(dataset.text)
     dataset_name = dataset.name
     nextclade_dataset_dir = dataset_name.replace('/', '---')
-    dataset_tag = dataset.tag ? "--tag ${dataset.tag}" : ""
+    datasets_root = params.nextclade_datasets_dir ?: ''
+    dataset_path = datasets_root ? "${datasets_root}/${nextclade_dataset_dir}" : ''
+
     """
-    nextclade dataset get \\
-      --name ${dataset_name} \\
-      ${dataset_tag} \\
-      --output-dir ${nextclade_dataset_dir}
+    if [[ -z "${datasets_root}" ]]; then
+        echo "ERROR: params.nextclade_datasets_dir is not set" >&2
+        exit 1
+    fi
+
+    if [[ ! -d "${dataset_path}" ]]; then
+        echo "ERROR: Nextclade dataset not found: ${dataset_path}" >&2
+        echo "       Check params.nextclade_datasets_dir (currently ${datasets_root})" >&2
+        exit 1
+    fi
+
+    ln -s "${dataset_path}" "${nextclade_dataset_dir}"
 
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
-        nextclade: \$(echo \$(nextclade --version 2>&1) | sed 's/nextclade //')
+        dataset: ${dataset.name}
+        dataset_tag: ${dataset.tag ?: 'unknown'}
     END_VERSIONS
     """
 }
-
 process NEXTCLADE_RUN {
     tag "${meta.id}"
 

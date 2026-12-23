@@ -169,8 +169,8 @@ workflow INFLUENZA {
    VADR_SCAN(ch_consensus_filtered)
 
     NEXTCLADE(
-       ch_consensus_filtered,
-        params.nextclade_datasets_csv,
+       ch_consensus_filtered
+        //params.nextclade_datasets_csv,
     )
 
 
